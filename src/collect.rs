@@ -41,6 +41,7 @@ fn build_glob_patterns(patterns: &[String]) -> Vec<globset::GlobMatcher> {
 pub struct PathFilter {
     exclude: Vec<globset::GlobMatcher>,
     include: Vec<globset::GlobMatcher>,
+    force_exclude: bool,
 }
 
 impl PathFilter {
@@ -49,7 +50,25 @@ impl PathFilter {
         Self {
             exclude: build_glob_patterns(exclude),
             include: build_glob_patterns(include),
+            force_exclude: false,
         }
+    }
+
+    /// Apply `exclude`/`include` to paths named explicitly too, not only to
+    /// what a directory walk finds.
+    ///
+    /// # Example
+    /// ```
+    /// use gdstyle::collect::{collect_gdscript_files, PathFilter};
+    /// use std::path::PathBuf;
+    ///
+    /// let filter = PathFilter::new(&["tests".into()], &[]).with_force_exclude(true);
+    /// let files = collect_gdscript_files(&[PathBuf::from("tests/fixtures")], &filter);
+    /// assert!(files.is_empty());
+    /// ```
+    pub fn with_force_exclude(mut self, force_exclude: bool) -> Self {
+        self.force_exclude = force_exclude;
+        self
     }
 
     /// Build a filter from a loaded [`Config`]'s `exclude`/`include` lists.
@@ -75,10 +94,41 @@ impl PathFilter {
     fn resolve_excluded(&self, path: &str, subtree_excluded: bool) -> bool {
         (subtree_excluded || self.is_excluded(path)) && !self.is_included(path)
     }
+
+    /// Whether an explicitly named path is excluded. Each of its ancestors is
+    /// resolved in turn, as a walk from the current directory would. A path
+    /// under the current directory is taken relative to it, so a directory
+    /// above the project never counts.
+    ///
+    /// The current directory is found by resolving the path's ancestors, so
+    /// it is recognized through a symlink or a `..` too. What follows it is
+    /// matched as written: an addon symlinked into `addons` stays excluded.
+    fn excludes_explicit(&self, path: &Path) -> bool {
+        if !self.force_exclude {
+            return false;
+        }
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let absolute = cwd.join(path);
+        let relative = std::fs::canonicalize(&cwd).ok().and_then(|cwd| {
+            let project = absolute
+                .ancestors()
+                .find(|dir| std::fs::canonicalize(dir).is_ok_and(|dir| dir == cwd))?;
+            absolute.strip_prefix(project).ok()
+        });
+        let mut prefix = PathBuf::new();
+        let mut excluded = false;
+        for component in relative.unwrap_or(path).components() {
+            prefix.push(component);
+            excluded = self.resolve_excluded(&prefix.to_string_lossy(), excluded);
+        }
+        excluded
+    }
 }
 
 /// Collect every `.gd` file reachable from `paths`, applying `filter`. Explicit
-/// file paths are always kept; directories are walked recursively. Hidden
+/// file paths are kept unless the filter was built
+/// [`with_force_exclude`](PathFilter::with_force_exclude); directories are
+/// walked recursively. Hidden
 /// files and directories (a name starting with `.`) are skipped inside a
 /// directory, along with symbolic links and other non-regular entries. Godot skips
 /// hidden files too: editor lock files such as `.#player.gd`
@@ -170,19 +220,22 @@ fn collect_files(
 ) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for path in paths {
+        let excluded = filter.excludes_explicit(path);
         // Explicit paths may be symlinks; directory walks never follow them.
         match std::fs::metadata(path) {
+            // A missing path is reported below even when it is excluded.
+            Ok(_) if excluded && !filter.has_includes() => {}
             Ok(metadata) if metadata.is_dir() => {
                 collect_from_directory(
                     path,
                     filter,
-                    false,
+                    excluded,
                     matches_extension,
                     &mut files,
                     on_unreadable,
                 );
             }
-            Ok(metadata) if path.extension().is_some_and(matches_extension) => {
+            Ok(metadata) if !excluded && path.extension().is_some_and(matches_extension) => {
                 if metadata.is_file() {
                     files.push(path.clone());
                 } else {
@@ -388,6 +441,42 @@ mod tests {
 
         let got = collect_gdscript_files(std::slice::from_ref(&hidden), &PathFilter::new(&[], &[]));
         assert_eq!(got, [hidden]);
+    }
+
+    #[test]
+    fn force_exclude_applies_to_explicit_paths() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        touch(root, "main.gd");
+        touch(root, "addons/other/o.gd");
+        touch(root, "addons/mine/m.gd");
+        let paths = [
+            root.join("main.gd"),
+            root.join("addons/other/o.gd"),
+            root.join("addons/mine/m.gd"),
+        ];
+        let filter = |include: &[String]| PathFilter::new(&["addons".to_string()], include);
+
+        assert_eq!(collect_gdscript_files(&paths, &filter(&[])).len(), 3);
+
+        let forced = filter(&[]).with_force_exclude(true);
+        assert_eq!(
+            collect_gdscript_files(&paths, &forced),
+            [root.join("main.gd")]
+        );
+        assert!(collect_gdscript_files(&[root.join("addons")], &forced).is_empty());
+
+        // An include still wins, for a file and beneath a named directory.
+        let forced = filter(&["addons/mine".to_string()]).with_force_exclude(true);
+        let mine = root.join("addons/mine/m.gd");
+        assert_eq!(
+            collect_gdscript_files(&paths, &forced),
+            [mine.clone(), root.join("main.gd")]
+        );
+        assert_eq!(
+            collect_gdscript_files(&[root.join("addons")], &forced),
+            [mine]
+        );
     }
 
     #[test]

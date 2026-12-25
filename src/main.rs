@@ -65,6 +65,10 @@ struct Cli {
     #[arg(long)]
     max_warnings: Option<usize>,
 
+    /// Apply `exclude` and `include` to files named on the command line too.
+    #[arg(long)]
+    force_exclude: bool,
+
     /// Disable colored output.
     #[arg(long)]
     no_color: bool,
@@ -118,6 +122,10 @@ enum Commands {
         #[arg(long)]
         max_warnings: Option<usize>,
 
+        /// Apply `exclude` and `include` to files named on the command line too.
+        #[arg(long)]
+        force_exclude: bool,
+
         /// Disable colored output.
         #[arg(long)]
         no_color: bool,
@@ -139,6 +147,10 @@ enum Commands {
         /// Path to configuration file.
         #[arg(long, short)]
         config: Option<PathBuf>,
+
+        /// Apply `exclude` and `include` to files named on the command line too.
+        #[arg(long)]
+        force_exclude: bool,
 
         /// Disable colored output.
         #[arg(long)]
@@ -185,6 +197,7 @@ fn main() {
             ignore,
             max_line_length,
             max_warnings,
+            force_exclude,
             no_color,
         }) => {
             run_check(CheckOptions {
@@ -197,6 +210,7 @@ fn main() {
                 ignore: ignore.as_deref(),
                 max_line_length,
                 max_warnings,
+                force_exclude,
                 no_color,
             });
         }
@@ -205,9 +219,17 @@ fn main() {
             check,
             diff,
             config,
+            force_exclude,
             no_color,
         }) => {
-            run_fmt(&paths, check, diff, config.as_deref(), no_color);
+            run_fmt(
+                &paths,
+                check,
+                diff,
+                config.as_deref(),
+                force_exclude,
+                no_color,
+            );
         }
         Some(Commands::FixAt {
             path,
@@ -240,6 +262,7 @@ fn main() {
                 ignore: cli.ignore.as_deref(),
                 max_line_length: cli.max_line_length,
                 max_warnings: cli.max_warnings,
+                force_exclude: cli.force_exclude,
                 no_color: cli.no_color,
             });
         }
@@ -260,6 +283,7 @@ struct CheckOptions<'a> {
     ignore: Option<&'a str>,
     max_line_length: Option<usize>,
     max_warnings: Option<usize>,
+    force_exclude: bool,
     no_color: bool,
 }
 
@@ -315,6 +339,7 @@ fn run_check(options: CheckOptions) {
         ignore,
         max_line_length,
         max_warnings,
+        force_exclude,
         no_color,
     } = options;
 
@@ -404,7 +429,8 @@ fn run_check(options: CheckOptions) {
 
     // Collect files. A path that does not exist or a directory that cannot
     // be listed hides the scripts under it, so it counts as a failure too.
-    let filter = PathFilter::new(&config.exclude, &config.include);
+    let filter =
+        PathFilter::new(&config.exclude, &config.include).with_force_exclude(force_exclude);
     let files = collect_gdscript_files_reporting(paths, &filter, &mut |path, error| {
         report_failure("read", path, error);
     });
@@ -754,7 +780,14 @@ fn run_fix_at(path: &Path, line: usize, rule: &str, config: Option<&Path>) -> Re
     Ok(())
 }
 
-fn run_fmt(paths: &[PathBuf], check: bool, diff: bool, config_path: Option<&Path>, no_color: bool) {
+fn run_fmt(
+    paths: &[PathBuf],
+    check: bool,
+    diff: bool,
+    config_path: Option<&Path>,
+    force_exclude: bool,
+    no_color: bool,
+) {
     if no_color {
         colored::control::set_override(false);
     }
@@ -779,7 +812,8 @@ fn run_fmt(paths: &[PathBuf], check: bool, diff: bool, config_path: Option<&Path
 
     // A path that does not exist or a directory that cannot be listed hides
     // the scripts under it, so it counts as a failure like an unreadable file.
-    let filter = PathFilter::new(&config.exclude, &config.include);
+    let filter =
+        PathFilter::new(&config.exclude, &config.include).with_force_exclude(force_exclude);
     // A set: a path named twice is reported once.
     let mut unreadable_paths = BTreeSet::new();
     let files = collect_gdscript_files_reporting(paths, &filter, &mut |path, error| {
