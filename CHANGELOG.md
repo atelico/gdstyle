@@ -4,6 +4,14 @@ A short summary of every gdstyle release, newest first. The full notes for
 each version are on its
 [GitHub release](https://github.com/atelico/gdstyle/releases).
 
+## 0.8.1 (2026-12-25)
+
+- Added: `--force-exclude` for `check` and `fmt` applies `exclude` and
+  `include` to paths named on the command line too (#108).
+- Changed: the pre-commit hooks pass `--force-exclude`, so they skip excluded
+  scripts, including everything under `addons` by default (#108).
+- Library: added `PathFilter::with_force_exclude` (#108).
+
 ## 0.8.0 (2026-11-19)
 
 - Added: `format/extra-spacing` removes extra spaces and tabs between tokens,
