@@ -423,7 +423,7 @@ When no config file is found, gdstyle uses these defaults:
 | `exclude` | `[".godot", "addons"]` |
 | `include` | `[]` |
 
-Hidden files and directories (a name starting with `.`, such as `.godot` or an editor lock file like `.#player.gd`) are always skipped when a directory is walked, whatever `exclude` and `include` say. Directory walks also skip symbolic links and non-regular files. An explicitly named path may be hidden or a symbolic link.
+Hidden files and directories (a name starting with `.`, such as `.godot` or an editor lock file like `.#player.gd`) are always skipped when a directory is walked, whatever `exclude` and `include` say. Directory walks also skip symbolic links and non-regular files. An explicitly named path may be hidden or a symbolic link. It is also checked when `exclude` matches it, unless you pass `--force-exclude`, which the [pre-commit hooks](#pre-commit-hook) do.
 
 Most rules are enabled by default with `warn` severity. Three advisory rules (`quality/type-hint`, `quality/empty-function`, `quality/no-debug-print`) are off by default and must be explicitly enabled.
 
@@ -641,6 +641,7 @@ gdstyle [COMMAND] [OPTIONS] [PATHS]...
 | `--ignore <RULES>` | Ignore specific rules (comma-separated exact rule names) |
 | `--max-line-length <N>` | Override the maximum line length |
 | `--max-warnings <N>` | Exit 1 when more than N warnings are found |
+| `--force-exclude` | Apply `exclude` and `include` to files named on the command line too |
 | `--no-color` | Disable colored output |
 
 An unknown output format or a rule filter that matches no rules exits `2`.
@@ -652,6 +653,7 @@ An unknown output format or a rule filter that matches no rules exits `2`.
 | `--check` | Dry-run: exit 1 if any file would change |
 | `--diff` | Print a unified diff of what would change (applies with `git apply`) |
 | `-c, --config <PATH>` | Path to configuration file |
+| `--force-exclude` | Apply `exclude` and `include` to files named on the command line too |
 | `--no-color` | Disable colored output |
 
 ### `fix-at` options
@@ -743,7 +745,7 @@ hook also works:
 GD_FILES=$(git diff --cached --name-only --diff-filter=ACM -- '*.gd')
 
 if [ -n "$GD_FILES" ]; then
-    gdstyle check $GD_FILES
+    gdstyle check --force-exclude $GD_FILES
     if [ $? -ne 0 ]; then
         echo "GDScript lint failed. Fix with 'gdstyle check --fix' or suppress with '# gdstyle:ignore'."
         exit 1

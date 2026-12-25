@@ -1555,3 +1555,56 @@ fn one_fix_run_removes_deeply_nested_redundant_parens() {
         "func f(a) -> void:\n\tif a:\n\t\tpass\n"
     );
 }
+
+#[test]
+fn force_exclude_skips_an_excluded_file_named_explicitly() {
+    // The pre-commit framework names every staged file, so without the flag
+    // its hooks lint and reformat addons that the config excludes.
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().canonicalize().expect("canonical temp dir");
+    let addon = root.join("addons/other/o.gd");
+    std::fs::create_dir_all(addon.parent().unwrap()).unwrap();
+    std::fs::write(root.join("gdstyle.toml"), "exclude = [\"addons\"]\n").unwrap();
+    let source = "var x=1\n";
+    std::fs::write(&addon, source).unwrap();
+    let run = |args: &[&str], path: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_gdstyle"))
+            .current_dir(&root)
+            .args(args)
+            .args(["--no-color", "--config", "gdstyle.toml"])
+            .arg(path)
+            .output()
+            .expect("run gdstyle")
+    };
+
+    let relative = Path::new("addons/other/o.gd");
+    assert!(!stdout_of(&run(&["check"], relative)).is_empty());
+    for path in [relative, addon.as_path()] {
+        let output = run(&["check", "--force-exclude"], path);
+        assert!(output.status.success(), "{}", stderr_of(&output));
+        assert!(stdout_of(&output).is_empty(), "{}", stdout_of(&output));
+        run(&["fmt", "--force-exclude"], path);
+        assert_eq!(std::fs::read_to_string(&addon).unwrap(), source);
+    }
+
+    run(&["fmt"], relative);
+    assert_ne!(std::fs::read_to_string(&addon).unwrap(), source);
+}
+
+#[test]
+fn force_exclude_ignores_directories_above_the_project() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().canonicalize().expect("canonical temp dir");
+    let project = root.join("addons/game");
+    std::fs::create_dir_all(&project).unwrap();
+    let script = project.join("main.gd");
+    std::fs::write(&script, "var x=1\n").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_gdstyle"))
+        .current_dir(&project)
+        .args(["check", "--force-exclude", "--no-color"])
+        .arg(&script)
+        .output()
+        .expect("run gdstyle");
+    assert!(!stdout_of(&output).is_empty(), "{}", stderr_of(&output));
+}
