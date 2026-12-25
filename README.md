@@ -735,6 +735,10 @@ Then install the git hook with `pre-commit install`. The first run builds
 gdstyle from source via cargo, so the user needs a Rust toolchain on their
 machine; subsequent runs are cached.
 
+The hooks honor `exclude`, which covers `addons` by default. If your own code
+lives there, add it to `include` (for example `include = ["addons/my_plugin"]`),
+or the hooks skip it.
+
 If you'd rather not depend on the pre-commit framework, a minimal raw git
 hook also works:
 

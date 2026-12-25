@@ -1608,3 +1608,78 @@ fn force_exclude_ignores_directories_above_the_project() {
         .expect("run gdstyle");
     assert!(!stdout_of(&output).is_empty(), "{}", stderr_of(&output));
 }
+
+#[test]
+fn force_exclude_resolves_parent_components() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("addons")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("main.gd"), "var x=1\n").unwrap();
+    std::fs::write(root.join("addons/a.gd"), "var x=1\n").unwrap();
+    let is_checked = |path: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_gdstyle"))
+            .current_dir(root)
+            .args(["check", "--force-exclude", "--no-color", path])
+            .output()
+            .expect("run gdstyle");
+        !stdout_of(&output).is_empty()
+    };
+
+    assert!(is_checked("addons/../main.gd"));
+    assert!(!is_checked("src/../addons/a.gd"));
+}
+
+#[test]
+fn force_exclude_still_reports_a_missing_path() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("addons")).unwrap();
+    for config in [
+        "exclude = [\"addons\"]\n",
+        "exclude = [\"addons\"]\ninclude = [\"addons/mine\"]\n",
+    ] {
+        std::fs::write(root.join("gdstyle.toml"), config).unwrap();
+        for command in ["check", "fmt"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_gdstyle"))
+                .current_dir(root)
+                .args([command, "--force-exclude", "--no-color"])
+                .arg("addons/missing.gd")
+                .output()
+                .expect("run gdstyle");
+            assert_eq!(output.status.code(), Some(2), "{command} with {config}");
+            assert!(stderr_of(&output).contains("missing.gd"));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn force_exclude_handles_symlinked_directories() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().canonicalize().expect("canonical temp dir");
+    let project = root.join("addons/game");
+    std::fs::create_dir_all(project.join("addons")).unwrap();
+    std::fs::create_dir_all(root.join("shared")).unwrap();
+    std::fs::write(project.join("main.gd"), "var x=1\n").unwrap();
+    std::fs::write(root.join("shared/s.gd"), "var x=1\n").unwrap();
+    std::os::unix::fs::symlink(&root, root.join("link")).unwrap();
+    std::os::unix::fs::symlink(root.join("shared"), project.join("addons/shared")).unwrap();
+    let is_checked = |path: &Path| {
+        let output = Command::new(env!("CARGO_BIN_EXE_gdstyle"))
+            .current_dir(&project)
+            .args(["check", "--force-exclude", "--no-color"])
+            .arg(path)
+            .output()
+            .expect("run gdstyle");
+        !stdout_of(&output).is_empty()
+    };
+
+    // The project reached through a symlink above it is still the project.
+    assert!(is_checked(&root.join("link/addons/game/main.gd")));
+    // An addon symlinked into the project keeps its name inside the project.
+    assert!(!is_checked(Path::new("addons/shared/s.gd")));
+    assert!(!is_checked(
+        &root.join("link/addons/game/addons/shared/s.gd")
+    ));
+}
